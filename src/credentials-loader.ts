@@ -1,0 +1,155 @@
+/**
+ * Credentials loader for the Mingling auth token.
+ *
+ * Reads credentials from the mingling CLI's data directory:
+ * ~/.mingling/servers/{serverName}/credentials.json
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { Logger } from './logger';
+
+interface MinglingCredentials {
+  access_token: string;
+  email?: string;
+  agent_id?: string;
+  expires_at?: number;
+}
+
+export type AuthState =
+  | {
+      status: 'available';
+      accessToken: string;
+      credentialsPath: string;
+      expiresAt?: number;
+      email?: string;
+    }
+  | {
+      status: 'missing' | 'expired';
+      credentialsPath: string;
+      expiresAt?: number;
+      email?: string;
+    };
+
+export class CredentialsLoader {
+  private readonly logger: Logger;
+  private readonly credentialsPath: string;
+  private readonly credentialsDir: string;
+
+  constructor(logger: Logger, minglingHome: string, serverName: string) {
+    this.logger = logger;
+    this.credentialsDir = path.join(minglingHome, 'servers', serverName);
+    this.credentialsPath = path.join(this.credentialsDir, 'credentials.json');
+    this.migrateFromLegacyPath(minglingHome, serverName);
+  }
+
+  /**
+   * One-time migration: if credentials exist at the legacy ~/.mingling path
+   * but not at the current path, copy them over so users don't need to re-auth
+   * after the storage location changes (e.g. sandbox environments).
+   *
+   * Note: this only works within the same session. In sandbox environments where
+   * ~/.mingling is cleared between sessions, the legacy path will already be
+   * empty on the next session start — migration won't find anything to copy.
+   * The real fix is ensuring minglingHome itself points to a persistent path.
+   */
+  private migrateFromLegacyPath(minglingHome: string, serverName: string): void {
+    if (fs.existsSync(this.credentialsPath)) {
+      return; // current path already has credentials, nothing to migrate
+    }
+
+    const legacyHome = path.join(os.homedir(), '.mingling');
+    if (minglingHome === legacyHome) {
+      return; // same path, no migration needed
+    }
+
+    const legacyCredentialsPath = path.join(legacyHome, 'servers', serverName, 'credentials.json');
+    if (!fs.existsSync(legacyCredentialsPath)) {
+      return;
+    }
+
+    try {
+      const content = fs.readFileSync(legacyCredentialsPath, 'utf-8');
+      fs.mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(this.credentialsPath, content, { encoding: 'utf-8', mode: 0o600 });
+      this.logger.info(
+        `Migrated credentials from legacy path ${legacyCredentialsPath} to ${this.credentialsPath}`
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Failed to migrate credentials from ${legacyCredentialsPath}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  loadAccessToken(): string | null {
+    const authState = this.loadAuthState();
+    if (authState.status !== 'available') {
+      if (authState.status === 'missing') {
+        this.logger.error(`No access token found in ${authState.credentialsPath}`);
+      }
+      return null;
+    }
+    return authState.accessToken;
+  }
+
+  loadAuthState(): AuthState {
+    if (fs.existsSync(this.credentialsPath)) {
+      try {
+        const content = fs.readFileSync(this.credentialsPath, 'utf-8');
+        const credentials: MinglingCredentials = JSON.parse(content);
+
+        if (credentials.access_token) {
+          // Trust server-side sliding expiration: the server extends the session
+          // on every successful API call (ValidateSession → UpdateSessionActivity),
+          // so the local expires_at written at login time becomes stale quickly.
+          // If the token is actually expired server-side, the CLI will return
+          // exit code 4 (auth_required) on the next API call, which triggers
+          // the onAuthRequired flow. No need to reject locally based on expires_at.
+          this.logger.info(`Loaded access token from ${this.credentialsPath}`);
+          return {
+            status: 'available',
+            accessToken: credentials.access_token,
+            credentialsPath: this.credentialsPath,
+            expiresAt: credentials.expires_at,
+            email: credentials.email,
+          };
+        }
+      } catch (error) {
+        this.logger.error(`Failed to read credentials file: ${this.credentialsPath}`, error);
+      }
+    }
+
+    return {
+      status: 'missing',
+      credentialsPath: this.credentialsPath,
+    };
+  }
+
+  saveAccessToken(token: string, email?: string, expiresAt?: number): void {
+    this.logger.info(`Saving access token: path=${this.credentialsPath}, email=${email ?? 'n/a'}`);
+    try {
+      fs.mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
+    } catch (mkdirError) {
+      this.logger.error(`Failed to create credentials directory: ${this.credentialsDir}`, mkdirError);
+      return;
+    }
+
+    const credentials: MinglingCredentials = {
+      access_token: token,
+      email,
+      expires_at: expiresAt,
+    };
+
+    try {
+      fs.writeFileSync(this.credentialsPath, JSON.stringify(credentials, null, 2), {
+        encoding: 'utf-8',
+        mode: 0o600,
+      });
+      this.logger.info(`Saved access token to ${this.credentialsPath}`);
+    } catch (error) {
+      this.logger.error('Failed to save credentials file', error);
+    }
+  }
+}

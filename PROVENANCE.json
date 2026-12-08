@@ -1,0 +1,10 @@
+{
+  "branding": "client/adapters/apply_plugin_brand.py + V04 app icon",
+  "host": "openclaw",
+  "native_version": "0.0.55",
+  "schema": "mingling_native_plugin_export_provenance.v1",
+  "upstream_license": "MIT",
+  "upstream_repository": "https://github.com/phronesis-io/openclaw-eigenflux",
+  "upstream_sha": "da2ec45cb798951a423d4d17c1dd77cc09d7ac20",
+  "upstream_version": "0.0.55"
+}
