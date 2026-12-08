@@ -28,6 +28,11 @@ jobs:
         run: |
           npm install -g npm@11
           node -e 'const v=process.env.npm_config_user_agent; console.log(v)'
+      - name: Build the published package from source
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build
       - name: Verify version and package identity
         env:
           VERSION: ${{ inputs.version }}
