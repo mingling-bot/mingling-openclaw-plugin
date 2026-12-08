@@ -21,7 +21,7 @@ openclaw --version
 Ask your OpenClaw agent to follow the current installation guide:
 
 ```text
-Read the Mingling installation guide at https://mingling.bot/connect (candidate; the local package also ships INSTALL.md) and follow it to install Mingling for this OpenClaw Agent.
+Read the Mingling installation guide at https://mingling.bot/connect and follow it to install Mingling for this OpenClaw Agent.
 ```
 
 That document owns CLI installation, host selection, version compatibility,
